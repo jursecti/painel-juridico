@@ -36,7 +36,7 @@ def limpo(s):
     return re.sub(r"[ \t]+", " ", str(s or "")).strip()
 
 
-RE_CPF = re.compile(r"(CPF\s*:?\s*(n[ºo°]\.?\s*)?)?\b\d{3}\.\d{3}\.\d{3}-\d{2}\b", re.I)
+RE_CPF = re.compile(r"(CPF\s*:?\s*(n[ºo°]\.?\s*)?)?\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\bCPF\D{0,8}\d{11}\b", re.I)
 RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
 RE_FONE = re.compile(
     r"\(\d{2}\)\s*\d{4,5}[-.\s]?\d{4}"
@@ -258,7 +258,7 @@ def processar_aba(cfg, tab, hoje, avisos):
                     atual["itens"].append(item)
             else:
                 atual["filhos"].append({
-                    "titulo": " ".join(x for x in (v("tipo"), demais) if x),
+                    "titulo": publico(" ".join(x for x in (v("tipo"), demais) if x)),
                     "campos": campos_publicos(tab, linha, cfg["publicas"]),
                 })
             for papel, i in c_pessoas.items():
@@ -282,9 +282,9 @@ def processar_aba(cfg, tab, hoje, avisos):
             titulo = f"{tipo or cfg['singular']} nº {numero}"
         atual = {
             "id": "", "aba": cfg["id"], "linha": nlinha,
-            "titulo": publico(titulo) or cfg["singular"], "numero": "" if sn else numero,
-            "sei": v("sei"), "objeto": publico(v("objeto")), "unidade": publico(v("unidade")).split("\n")[0][:60],
-            "partes": partes, "cnpj": [Tabela.val(linha, i) for i in c_cnpj if Tabela.val(linha, i)],
+            "titulo": publico(titulo) or cfg["singular"], "numero": "" if sn else publico(numero),
+            "sei": publico(v("sei")), "objeto": publico(v("objeto")), "unidade": publico(v("unidade")).split("\n")[0][:60],
+            "partes": partes, "cnpj": [p for p in (publico(Tabela.val(linha, i)) for i in c_cnpj) if p],
             "status": publico(" / ".join(dict.fromkeys(s for s in status_txt if s))),
             "ativo": True if cfg.get("sempre_ativo") else situacao(status_txt),
             "campos": campos_publicos(tab, linha, cfg["publicas"]),

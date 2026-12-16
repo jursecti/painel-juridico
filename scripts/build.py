@@ -52,9 +52,15 @@ RE_MATRICULA = re.compile(
 RE_CIENCIA = re.compile(r"\(\s*Termo de Ci[êe]ncia[^)]*\)", re.I)
 
 
+def tira_cpf(m):
+    n = [int(c) for c in m.group()]
+    ok = len(set(n)) > 1 and all(sum(a * (t + 1 - i) for i, a in enumerate(n[:t])) * 10 % 11 % 10 == n[t] for t in (9, 10))
+    return "" if ok else m.group()
+
 def publico(s):
     """Rede de segurança: tira CPF, telefone, e-mail e matrícula de qualquer texto publicado."""
     s = str(s or "")
+    s = re.sub(r"(?<!\d)\d{11}(?!\d)", tira_cpf, s)
     for rx in (RE_CPF, RE_EMAIL, RE_FONE, RE_MATRICULA, RE_CIENCIA):
         s = rx.sub("", s)
     s = re.sub(r"[ \t]+", " ", s)

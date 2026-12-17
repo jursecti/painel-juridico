@@ -171,6 +171,94 @@ ATIVO = ("VIGENTE", "EXECUC", "A VENCER", "ATIVO", "ANDAMENTO", "ABERTO")
 NAO_PESSOA = {"SECRETARIO", "SECRETARIA", "DIRETOR", "DIRETORA", "DIRETORIA", "GERENTE", "GERENCIA", "GESTOR", "GESTORA", "PRESIDENTE", "COORDENADOR", "COORDENADORA", "COORDENACAO", "MEMBRO", "TITULAR", "SUPLENTE", "NAO", "SEM", "UNIDADE", "ASSESSORIA", "ASSESSOR", "ASSESSORA", "GABINETE", "SUPERINTENDENCIA", "SUPERINTENDENTE", "COMISSAO", "PORTARIA", "TERMO", "ANTES", "ATE", "A", "VAGO", "CHEFE", "FISCAL", "SERVIDOR", "REPRESENTANTE", "INDICACAO", "AGUARDANDO"}
 
 
+# ---------------------------------------------------------------- setores (filtro da página de Prazos)
+
+ALIAS_SETOR = {"GGEAJU": "JUR", "CAT/ARARIPE": "CAT-ARARIPE"}
+RUIDO = {"LTDA", "S", "A", "SA", "EIRELI", "ME", "EPP", "SS", "SECTI"}
+TIME = {}
+
+
+def lista_setores(txt):
+    """Texto de setor vira lista de siglas (aceita vários separados por / , ; ou ' e ')."""
+    s = re.sub(r"\s+", " ", str(txt or "")).strip().upper()
+    for k, v in ALIAS_SETOR.items():
+        s = s.replace(k, v)
+    return list(dict.fromkeys(x.strip() for x in re.split(r"\s*[/,;]\s*|\s+E\s+", s) if x.strip()))
+
+
+def mapa_time(valores):
+    """Aba TimeSECTI: nome do servidor -> setores (colunas SETOR 1, SETOR 2 e SETOR 3). Só os setores são usados."""
+    if not valores:
+        return {}
+    tab = Tabela(valores, ["NOMEADO"])
+    cn = tab.col("NOMEADO")
+    cs = [tab.col(f"SETOR {n}") for n in (1, 2, 3)]
+    mapa = {}
+    for _, l in tab.linhas:
+        nome = norm(Tabela.val(l, cn))
+        if not nome:
+            continue
+        lista = mapa.setdefault(nome, [])
+        for i in cs:
+            for s in lista_setores(Tabela.val(l, i)):
+                if s not in lista:
+                    lista.append(s)
+    return mapa
+
+
+def setores_da_pessoa(nome):
+    n = norm(nome)
+    if n in TIME:
+        return TIME[n]
+    a = n.split()
+    achados = []
+    for k, v in TIME.items():
+        b = k.split()
+        abreviado = 2 <= len(a) <= len(b) and all(b[i].startswith(w) for i, w in enumerate(a))
+        sem_meio = len(a) >= 3 and a[0] == b[0] and a[1] == b[1] and a[-1] == b[-1]
+        if abreviado or sem_meio:
+            achados.append(v)
+    return achados[0] if len(achados) == 1 else []
+
+
+def setores_do_registro(r, linha, tab):
+    """Setor escrito no instrumento (unidade, setor da fiscalização) + setores dos responsáveis na TimeSECTI."""
+    un = lista_setores(r["unidade"]) + lista_setores(Tabela.val(linha, tab.col("SETOR DA FISCALIZAÇÃO")))
+    s = list(un)
+    for nome, _ in r["pessoas"]:
+        s += setores_da_pessoa(nome)
+    return list(dict.fromkeys(s)) or ["Sem setor"], un
+
+
+def sem_ruido(s):
+    return " ".join(w for w in norm(s).split() if w not in RUIDO)
+
+
+def cruza_paap(registros):
+    """PAAP, sindicância e processo administrativo: o setor vem do contrato (pelo fornecedor ou pelo nº do contrato).
+    Programas citados no nome (PROUNI, PROUPE) viram setor. Sem contrato: setor dos designados."""
+    contratos = [r for r in registros if r["aba"] == "contratos"]
+    for r in registros:
+        if r["aba"] != "portarias":
+            continue
+        t = r["titulo"]
+        extras = [s for s in ("PROUNI", "PROUPE") if re.search(rf"\b{s}\b", t, re.I)]
+        achados = []
+        if re.search(r"PAAP|SINDICANCIA|PROCESSO ADMINISTRATIVO|PENALIDADE", norm(t)):
+            num = re.search(r"n[ºo°]\s*(\d{1,4}/\d{4})", t, re.I)
+            nome = re.sub(r"^.*?(paap|sindic[âa]ncia|processo administrativo)\s*[-–:]?\s*", "", t, flags=re.I)
+            nome = re.sub(r"contrato\s*n[ºo°]?\s*[\d/]+", "", nome, flags=re.I)
+            alvo = sem_ruido(nome)
+            for c in contratos:
+                f = sem_ruido(" ".join(c["partes"]))
+                if (num and norm(c["numero"]) == norm(num.group(1))) or (len(alvo) >= 4 and f and (alvo in f or f in alvo or (f.split()[0] == alvo.split()[0] and len(alvo.split()[0]) >= 5))):
+                    achados += c.get("_un", [])
+        if achados or extras:
+            r["setores"] = list(dict.fromkeys(extras + (achados or [s for s in r["setores"] if s != "Sem setor"]))) or ["Sem setor"]
+    for r in registros:
+        r.pop("_un", None)
+
+
 def situacao(textos):
     """True = vigente, False = encerrado, None = a planilha não diz."""
     t = norm(" ".join(textos))
@@ -342,6 +430,7 @@ def processar_aba(cfg, tab, hoje, avisos):
                 vistos.add((norm(nome), papel))
                 r["pessoas"].append([nome, papel])
         r.pop("_chave")
+        r["setores"], r["_un"] = setores_do_registro(r, linha, tab)
 
     # colunas com cara de prazo que nenhuma regra usa
     usadas = {tab.col(col) for regra in cfg.get("prazos", []) for col in regra["colunas"]}
@@ -476,11 +565,12 @@ def main():
     agora = dt.datetime.now(FUSO)
     hoje = dt.date.fromisoformat(a.hoje) if a.hoje else agora.date()
     nomes = [x["aba"] for x in cfg["abas"]] + [x["aba"] for x in cfg["internas"]]
-    abas, existentes = ler_fixture(a.fixture) if a.fixture else ler_planilha(cfg["planilha_id"], nomes)
+    abas, existentes = ler_fixture(a.fixture) if a.fixture else ler_planilha(cfg["planilha_id"], nomes + ["TimeSECTI"])
 
     avisos = defaultdict(list)
     conhecidas = set(nomes) | set(cfg["abas_ignoradas"])
     avisos["abas_novas"] = [n for n in existentes if n not in conhecidas]
+    TIME.update(mapa_time(abas.get("TimeSECTI", [])))
 
     registros, pendencias, internos, lista_abas, rotulos = [], [], [], [], {}
     for c in cfg["abas"]:
@@ -501,6 +591,7 @@ def main():
         internos += inte
         lista_abas.append({"id": c["id"], "rotulo": c["rotulo"], "singular": c["singular"], "total": len(regs), "vigentes": sum(1 for r in regs if r["ativo"])})
 
+    cruza_paap(registros)
     internas = processar_internas(cfg["internas"], abas, hoje, avisos)
 
     # índice de pessoas

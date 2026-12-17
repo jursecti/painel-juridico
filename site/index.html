@@ -200,20 +200,20 @@ function telaPessoa(id) {
     ${D.abas.filter(a => grupos[a.id]).map(a => `<h2>${esc(a.rotulo)} <small>${grupos[a.id].length}</small></h2><div class="lista">${grupos[a.id].sort((x, y) => y[0].ativo - x[0].ativo).map(([r, papel]) => linhaRegistro(r, papel)).join("")}</div>`).join("")}`;
 }
 function telaPrazos(faixa) {
-  const pz = todosPrazos(), tipos = [...new Set(pz.map(p => p.tipo))].sort();
+  const pz = todosPrazos(), tipos = [...new Set(pz.map(p => p.tipo))].sort(), setores = [...new Set(pz.flatMap(p => p.r.setores || []))].sort((a, b) => a === "Sem setor" ? 1 : b === "Sem setor" ? -1 : a.localeCompare(b, "pt-BR"));
   app.innerHTML = `<a class="voltar" href="#/">← Início</a><h2 style="margin-top:0">Prazos <small>data de referência: ${dataBR(D.hoje)}</small></h2>
     <div class="filtros"><select id="fx">${FAIXAS.map(f => `<option value="${f[0]}" ${f[0] === (faixa || "todos") ? "selected" : ""}>${f[1]}</option>`).join("")}</select>
     <select id="tp"><option value="">Todos os tipos de prazo</option>${tipos.map(t => `<option>${esc(t)}</option>`).join("")}</select>
-    <select id="ab"><option value="">Todos os instrumentos</option>${D.abas.map(a => `<option value="${a.id}">${esc(a.rotulo)}</option>`).join("")}</select></div><div id="l"></div>`;
-  const fx = app.querySelector("#fx"), tp = app.querySelector("#tp"), ab = app.querySelector("#ab"), l = app.querySelector("#l");
+    <select id="st"><option value="">Todos os setores</option>${setores.map(s => `<option>${esc(s)}</option>`).join("")}</select><select id="ab"><option value="">Todos os instrumentos</option>${D.abas.map(a => `<option value="${a.id}">${esc(a.rotulo)}</option>`).join("")}</select></div><div id="l"></div>`;
+  const fx = app.querySelector("#fx"), tp = app.querySelector("#tp"), ab = app.querySelector("#ab"), st = app.querySelector("#st"), l = app.querySelector("#l");
   const desenha = () => {
     const teste = FAIXAS.find(f => f[0] === fx.value)[2];
-    const sel = pz.filter(p => teste(p.dias) && (!tp.value || p.tipo === tp.value) && (!ab.value || p.r.aba === ab.value));
+    const sel = pz.filter(p => teste(p.dias) && (!tp.value || p.tipo === tp.value) && (!ab.value || p.r.aba === ab.value) && (!st.value || (p.r.setores || []).includes(st.value)));
     l.innerHTML = sel.length ? `<div class="rolagem"><table><tr><th>Data</th><th>Prazo</th><th>Instrumento ou ato</th><th>Responsável</th></tr>${sel.map(p => `<tr><td style="white-space:nowrap"><b>${dataBR(p.data)}</b><br><span class="selo ${tom(p.dias)}">${quando(p.dias)}</span></td><td>${esc(p.tipo)}</td>
       <td><a href="#/r/${p.r.id}">${esc(p.r.titulo)}</a><br><span style="color:var(--suave);font-size:13px">${esc([ABA[p.r.aba].rotulo, p.r.partes[0]].filter(Boolean).join(" · "))}</span></td>
-      <td>${esc(p.r.pessoas.slice(0, 2).map(x => x[0]).join("; "))}</td></tr>`).join("")}</table></div>` : `<div class="vazio">Nenhum prazo nesta seleção.</div>`;
+      <td>${esc(p.r.pessoas.slice(0, 2).map(x => x[0]).join("; "))}<br><span style="color:var(--suave);font-size:13px">${esc((p.r.setores || []).join(" / "))}</span></td></tr>`).join("")}</table></div>` : `<div class="vazio">Nenhum prazo nesta seleção.</div>`;
   };
-  [fx, tp, ab].forEach(e => e.addEventListener("change", desenha)); desenha();
+  [fx, tp, ab, st].forEach(e => e.addEventListener("change", desenha)); desenha();
 }
 function rota() {
   const [, tela = "", ...resto] = decodeURIComponent(location.hash).split("/");

@@ -447,17 +447,17 @@ def montar_email(cfg, registros, rotulos, pendencias, internos, internas, avisos
 
 
 def enviar(assunto, corpo, para):
-    """Envia pelo servidor SMTP do Brevo (sem exigir verificação em duas etapas)."""
-    login, chave = os.environ.get("BREVO_SMTP_LOGIN"), os.environ.get("BREVO_SMTP_KEY")
+    """Envia pelo Gmail com senha de app, como o antigo Apps Script."""
+    login, chave = os.environ.get("EMAIL_REMETENTE"), os.environ.get("GMAIL_APP_PASSWORD")
     remetente = os.environ.get("EMAIL_REMETENTE")
     if not (login and chave and remetente):
-        sys.exit("ERRO: faltam os segredos BREVO_SMTP_LOGIN, BREVO_SMTP_KEY e EMAIL_REMETENTE (veja o README, passo 4).")
+        sys.exit("ERRO: faltam os segredos GMAIL_APP_PASSWORD e EMAIL_REMETENTE.")
     msg = MIMEMultipart("alternative")
     msg["Subject"], msg["From"], msg["To"] = assunto, f"Painel do Jurídico <{remetente}>", ", ".join(para)
     msg.attach(MIMEText(corpo, "html", "utf-8"))
-    with smtplib.SMTP("smtp-relay.brevo.com", 587, timeout=60) as s:
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=60) as s:
         s.starttls()
-        s.login(login, chave.strip())
+        s.login(login, chave.replace(" ", "").strip())
         s.sendmail(remetente, para, msg.as_string())
 
 

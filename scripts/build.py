@@ -166,7 +166,7 @@ class Tabela:
 
 # ---------------------------------------------------------------- regras
 
-INATIVO = ("ENCERR", "RESCIND", "CANCEL", "CONCLU", "EXTINT", "REVOGAD", "FINALIZ", "SUSPENS", "ANULAD", "SEM EFEITO", "ARQUIV", "VENCID")
+JANELA = 150; ABAS_SISTEMA = {"contratos", "atas", "cgs", "convenios", "act", "aliancas", "cessoes", "protocolos", "portarias", "editais"}; INATIVO = ("ENCERR", "RESCIND", "CANCEL", "CONCLU", "EXTINT", "REVOGAD", "FINALIZ", "SUSPENS", "ANULAD", "SEM EFEITO", "ARQUIV", "VENCID")
 ATIVO = ("VIGENTE", "EXECUC", "A VENCER", "ATIVO", "ANDAMENTO", "ABERTO")
 NAO_PESSOA = {"SECRETARIO", "SECRETARIA", "DIRETOR", "DIRETORA", "DIRETORIA", "GERENTE", "GERENCIA", "GESTOR", "GESTORA", "PRESIDENTE", "COORDENADOR", "COORDENADORA", "COORDENACAO", "MEMBRO", "TITULAR", "SUPLENTE", "NAO", "SEM", "UNIDADE", "ASSESSORIA", "ASSESSOR", "ASSESSORA", "GABINETE", "SUPERINTENDENCIA", "SUPERINTENDENTE", "COMISSAO", "PORTARIA", "TERMO", "ANTES", "ATE", "A", "VAGO", "CHEFE", "FISCAL", "SERVIDOR", "REPRESENTANTE", "INDICACAO", "AGUARDANDO"}
 
@@ -318,12 +318,12 @@ def processar_aba(cfg, tab, hoje, avisos):
                     break
                 if bruto and re.search(r"\d", bruto) and r["ativo"] is not False:
                     avisos["datas_ilegiveis"].append(f"{cfg['aba']}, linha {r['linha']} ({r['titulo']}): “{col}” = “{bruto[:40]}”")
-            if not data or data.year >= 2099:
+            if not data or data.year >= 2099 or (cfg["id"] == "contratos" and norm(Tabela.val(linha, c["tipo"])) != "CONTRATO") or (regra["tipo"] == "Execução" and (tab.col("SITUAÇÃO DA EXECUÇÃO") is None or norm(Tabela.val(linha, tab.col("SITUAÇÃO DA EXECUÇÃO"))).startswith("CONCLU"))) or (regra["tipo"] == "Prestação de contas" and (data - hoje).days < -90):
                 continue
             fins.append(data)
-            dias = (data - hoje).days
+            dias = (data - hoje).days; ant = JANELA if cfg["id"] in ABAS_SISTEMA else regra["antecedencia"]
             ativo = r["ativo"] if r["ativo"] is not None else dias >= 0
-            if (ativo and dias <= regra["antecedencia"]) or (r["ativo"] is False and 0 <= dias <= regra["antecedencia"]):
+            if (ativo and dias <= ant) or (r["ativo"] is False and 0 <= dias <= ant):
                 r["prazos"].append({"tipo": regra["tipo"], "data": data.isoformat(), "dias": dias})
         if r["ativo"] is None:
             r["ativo"] = bool(fins) and max(fins) >= hoje if fins else not cfg.get("prazos")
@@ -400,7 +400,7 @@ def montar_email(cfg, registros, rotulos, pendencias, internos, internas, avisos
     e = html.escape
     linhas = []
     for r in registros:
-        for p in r["prazos"]:
+        for p in (r["prazos"] if r["aba"] in ABAS_SISTEMA else []):
             linhas.append((p["dias"], rotulos[r["aba"]], r, p))
     linhas.sort(key=lambda x: x[0])
     faixas = [("Vencidos", lambda d: d < 0), ("Até 7 dias", lambda d: 0 <= d <= 7), ("De 8 a 30 dias", lambda d: 8 <= d <= 30),

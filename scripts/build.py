@@ -310,6 +310,57 @@ def campos_publicos(tab, linha, lista):
     return campos
 
 
+def conferir_garantia(r, texto, hoje, pendencias, avisos):
+    """Garantia do contrato (texto livre): FALTA/não prestada = pendência; fim da vigência na janela = prazo; já vencida = conferir a planilha."""
+    n = norm(texto)
+    if not n or "NAO EXIGID" in n:
+        return
+    if re.match(r"(FALTA|NAO PRESTAD)", n):
+        pendencias.append(f"{r['titulo']} (linha {r['linha']}): garantia consta como “{texto[:40]}”")
+        return
+    if not re.search(r"\b(VIG\w*|ATE|VENCIMENTO)\b|\bA \d", n):
+        return
+    ds = [d for d in datas(texto) if 2000 <= d.year < 2100]
+    if not ds:
+        return
+    fim = max(ds)
+    dias = (fim - hoje).days
+    if dias < 0:
+        avisos["conferir"].append(f"Contratos: {r['titulo']} (linha {r['linha']}): garantia com fim em {fim.strftime('%d/%m/%Y')} e contrato ainda vigente; conferir a renovação e atualizar a planilha")
+    elif dias <= JANELA:
+        r["prazos"].append({"tipo": "Garantia", "data": fim.isoformat(), "dias": dias})
+
+
+def conferir_prestacao(tab, linha, hoje):
+    """Convênio: confere as datas e a regra em texto da prestação de contas (não gera alerta ao gestor)."""
+    def val(nome):
+        return Tabela.val(linha, tab.col(nome))
+
+    def estrita(s):
+        m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", s.strip())
+        try:
+            return dt.date(int(m[3]), int(m[2]), int(m[1])) if m else None
+        except ValueError:
+            return None
+
+    fim, atu, regra = val("DATA FINAL PARA PRESTAÇÃO DE CONTAS"), val("DATA DA PRESTAÇÃO DE CONTAS ATUAL"), val("PRESTAÇÃO DE CONTAS")
+    df, da, msgs = estrita(fim), estrita(atu), []
+    if not fim and not atu and regra:
+        msgs.append("sem data da prestação de contas (a regra está preenchida)")
+    if fim and not df:
+        msgs.append(f"“Data final para prestação de contas” ilegível (“{fim[:30]}”)")
+    if atu and not da:
+        msgs.append(f"“Data da prestação de contas atual” ilegível (“{atu[:30]}”)")
+    if df and da and abs((df - da).days) > 15:
+        msgs.append(f"data final ({fim}) e data atual ({atu}) da prestação de contas divergem")
+    alvo, pf = df or da, estrita(val("PRAZO FINAL ATUAL"))
+    if alvo and pf and re.search(r"60\s*DIAS", regra, re.I) and re.search(r"VIG[ÊE]NCIA", regra, re.I):
+        dif = (alvo - pf).days
+        if dif < 55 or dif > 80:
+            msgs.append(f"prestação de contas em {alvo.strftime('%d/%m/%Y')} não confere com “60 dias após o fim da vigência” (vigência até {pf.strftime('%d/%m/%Y')})")
+    return msgs
+
+
 def processar_aba(cfg, tab, hoje, avisos):
     c = {k: tab.col(cfg.get(k)) for k in ("numero", "tipo", "demais", "sei", "objeto", "unidade", "projeto", "titulo", "chave")}
     c_status = [tab.col(s) for s in cfg.get("status", [])]
@@ -416,6 +467,11 @@ def processar_aba(cfg, tab, hoje, avisos):
         if r["ativo"] is None:
             r["ativo"] = bool(fins) and max(fins) >= hoje if fins else not cfg.get("prazos")
         if r["ativo"]:
+            if cfg["id"] == "contratos" and norm(Tabela.val(linha, c["tipo"])) == "CONTRATO":
+                conferir_garantia(r, Tabela.val(linha, tab.col("GARANTIA")), hoje, pendencias, avisos)
+            if cfg["id"] == "convenios":
+                for m in conferir_prestacao(tab, linha, hoje):
+                    avisos["conferir"].append(f"{cfg['aba']}: {r['titulo']} (linha {r['linha']}): {m}")
             for col in cfg.get("pendencias", []):
                 i = tab.col(col)
                 if "FALTA" in norm(Tabela.val(linha, i)):
@@ -434,6 +490,7 @@ def processar_aba(cfg, tab, hoje, avisos):
 
     # colunas com cara de prazo que nenhuma regra usa
     usadas = {tab.col(col) for regra in cfg.get("prazos", []) for col in regra["colunas"]}
+    usadas |= {tab.col(col) for col in cfg.get("cobertas", [])}  # colunas tratadas por regra própria ou só informativas
     for i, n in enumerate(tab.ncab):
         if i in usadas or not n:
             continue
@@ -524,6 +581,7 @@ def montar_email(cfg, registros, rotulos, pendencias, internos, internas, avisos
     lista("Acompanhamento interno", [f"{i['rotulo']}: {i['desc']} – {fmt(i['data'])} ({quando(i['dias']) if i['dias'] >= 0 or 'fim' in i['rotulo'] else f'há {-i['dias']} dias'})" for i in sorted(internas, key=lambda x: x["dias"])], "Não aparece no site.")
     lista("Notas técnicas e outros itens internos", internos, "Não aparece no site.")
     lista("Cadastro ou publicação pendente", pendencias, "Instrumentos vigentes com “FALTA” em coluna de cadastro ou publicação.")
+    lista("Conferir na planilha (garantias e prestações de contas)", sorted(set(avisos["conferir"])), "Não geram alerta aos gestores: são dados da planilha que parecem desatualizados ou incoerentes.")
     lista("Datas que a rotina não conseguiu ler", sorted(set(avisos["datas_ilegiveis"])), "Estes prazos não estão sendo monitorados até a célula ter uma data.")
     lista("Colunas com cara de prazo sem regra de alerta", sorted(set(avisos["sem_regra"])), "Se alguma delas deve gerar alerta, peça a inclusão da regra.")
     lista("Abas novas na planilha, ainda fora do painel", avisos["abas_novas"])
